@@ -1,0 +1,39 @@
+# 動画・音声・画像などの素材はリポジトリに入れない（Google ドライブの共有フォルダに置く）
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.ogg
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.psd
+*.ttf
+*.otf
+*.ttc
+
+# 書き出し先・作業用
+out/
+output/
+media/
+assets/
+tmp/
+fonts/
+
+# 秘密の情報
+.env
+*.key
+*secret*
+*token*
+credentials*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
