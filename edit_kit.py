@@ -6,7 +6,7 @@ EDL（JSON）から 1080x1920 / 30fps の縦動画を書き出す。
 使い方:
     python3 edit_kit.py EDL.json OUT.mp4            # 本番の書き出し
     python3 edit_kit.py EDL.json OUT.mp4 --preview  # 確認用（540x960・crf30）
-    python3 edit_kit.py EDL.json --check            # EDL の中身だけ確かめる
+    python3 edit_kit.py EDL.json --check            # EDL の中身と安全圏だけ確かめる
 
 必要なもの: ffmpeg / ffprobe、Python 3.9+、Pillow、Noto Sans CJK JP Black。
 EDL の書き方は README.md を見ること。
@@ -42,6 +42,27 @@ FONT_CANDIDATES = [
 ]
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+
+COUNTER_Y = 300        # カウンターの札の上端
+CAPTION_BOTTOM = 1220  # "pos": "bottom" のテロップの下端
+
+# アプリのボタンや文字が重なる場所（1080x1920 のピクセル。x0, y0, x1, y1）
+# 出典と調べた日は README の「安全圏チェック」に書いてある。アプリの見た目が変わったらここを直す。
+SAFE_ZONES = {
+    "tiktok": ("TikTok", [
+        ("上のタブ・検索", (0, 0, W, 240)),
+        ("下のユーザー名・説明・音源", (0, H - 660, W, H)),
+        ("左のふち", (0, 0, 120, H)),
+        ("右のふち", (W - 120, 0, W, H)),
+        ("右のボタン列", (W - 180, 840, W, H)),
+    ]),
+    "youtube": ("YouTube ショート", [
+        ("上の検索・メニュー", (0, 0, W, 288)),
+        ("下のチャンネル名・登録ボタン・タイトル", (0, H - 672, W, H)),
+        ("左のふち", (0, 0, 48, H)),
+        ("右のボタン列", (W - 192, 0, W, H)),
+    ]),
+}
 
 
 # ---------------------------------------------------------------- 共通
@@ -93,6 +114,7 @@ def draw_text(d, text, fnt, cx, y, fill="white", stroke=None, stroke_fill="black
     stroke = stroke if stroke is not None else max(4, fnt.size // 7)
     w = d.textlength(text, font=fnt)
     d.text((cx - w / 2, y), text, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=stroke_fill)
+    return d.textbbox((cx - w / 2, y), text, font=fnt, stroke_width=stroke)
 
 
 def fit_size(d, text, font_path, size, max_w):
@@ -105,12 +127,17 @@ def fit_size(d, text, font_path, size, max_w):
 
 
 def overlay_png(cut, path, font_path):
-    """カウンター・テロップ・擬音を1枚の透過PNGにまとめる。何もなければ None。"""
+    """カウンター・テロップ・擬音を1枚の透過PNGにまとめる。
+
+    返り値は (PNG のパス, 文字の範囲のリスト)。何もなければ (None, [])。
+    path が None のときは保存せず、文字の範囲だけ返す（安全圏チェック用）。
+    """
     caption = cut.get("caption")
     counter = cut.get("counter")
     words = cut.get("words", [])
+    boxes = []
     if not (caption or counter or words):
-        return None
+        return None, boxes
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
 
@@ -119,9 +146,11 @@ def overlay_png(cut, path, font_path):
         f = fit_size(d, text, font_path, 72, W - 120)
         tw = d.textlength(text, font=f)
         pad = 28
-        d.rounded_rectangle((W / 2 - tw / 2 - pad, 110, W / 2 + tw / 2 + pad, 110 + f.size + 46),
-                            radius=24, fill=(0, 0, 0, 170))
-        draw_text(d, text, f, W / 2, 125, fill=(255, 225, 60), stroke=6)
+        # 上の UI（TikTok 240px／YouTube 288px）より下に置く
+        box = (W / 2 - tw / 2 - pad, COUNTER_Y, W / 2 + tw / 2 + pad, COUNTER_Y + f.size + 46)
+        d.rounded_rectangle(box, radius=24, fill=(0, 0, 0, 170))
+        draw_text(d, text, f, W / 2, COUNTER_Y + 15, fill=(255, 225, 60), stroke=6)
+        boxes.append((f"カウンター「{text}」", box))
 
     if caption:
         if isinstance(caption, str):
@@ -136,15 +165,16 @@ def overlay_png(cut, path, font_path):
         fe = fit_size(d, en, font_path, 40, W - 80) if en else None
         line_h = int(f.size * 1.25)
         block_h = line_h * len(lines) + (fe.size + 24 if fe else 0)
-        top = {"top": 330, "center": (H - block_h) // 2, "bottom": H - block_h - 360}.get(pos, (H - block_h) // 2)
+        top = {"top": 330, "center": (H - block_h) // 2,
+               "bottom": CAPTION_BOTTOM - block_h}.get(pos, (H - block_h) // 2)
         # 中央帯：うすい黒の帯で文字を読みやすくする
         d.rectangle((0, top - 36, W, top + block_h + 36), fill=(0, 0, 0, 110))
         y = top
         for ln in lines:
-            draw_text(d, ln, f, W / 2, y)
+            boxes.append((f"テロップ「{ln}」", draw_text(d, ln, f, W / 2, y)))
             y += line_h
         if fe:
-            draw_text(d, en, fe, W / 2, y + 12, stroke=4)
+            boxes.append((f"英語テロップ「{en}」", draw_text(d, en, fe, W / 2, y + 12, stroke=4)))
 
     for wd in words:  # 擬音文字（ドン！ ポカッ など）
         f = font(font_path, int(wd.get("size", 150)))
@@ -160,9 +190,14 @@ def overlay_png(cut, path, font_path):
         px, py = cx - layer.width // 2, cy - layer.height // 2
         sx, sy = max(0, -px), max(0, -py)
         layer = layer.crop((sx, sy, min(layer.width, W - px), min(layer.height, H - py)))
+        bb = layer.getbbox()
+        if bb:
+            ox, oy = px + sx, py + sy
+            boxes.append((f"擬音「{wd['text']}」", (bb[0] + ox, bb[1] + oy, bb[2] + ox, bb[3] + oy)))
         im.alpha_composite(layer, (px + sx, py + sy))
-    im.save(path)
-    return path
+    if path:
+        im.save(path)
+    return path, boxes
 
 
 # ---------------------------------------------------------------- カット
@@ -223,7 +258,7 @@ def render_cut(cut, i, tmp, base, font_path):
         marks.setdefault("words", [])
         marks["words"] = marks["words"] + [{"text": "◀◀", "size": 160, "x": 200, "y": 1000,
                                             "color": "white", "angle": 0}]
-    ov = overlay_png(marks, os.path.join(tmp, f"o{i:03d}.png"), font_path)
+    ov, _ = overlay_png(marks, os.path.join(tmp, f"o{i:03d}.png"), font_path)
     if ov:
         o2 = os.path.join(tmp, f"c{i:03d}o.mp4")
         run(["ffmpeg", "-y", "-v", "error", "-i", out, "-i", ov, "-filter_complex", "overlay=0:0,format=yuv420p",
@@ -317,6 +352,53 @@ def normalize_line(path, tmp, idx):
     return out
 
 
+# ---------------------------------------------------------------- 安全圏チェック
+def overlaps(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def check_safe_area(edl, font_path):
+    """テロップ・カウンター・擬音が TikTok／YouTube の UI に重ならないか調べ、警告の文を返す。
+
+    書き出しは止めない。EDL の "safe_area" で調べるアプリを選べる（false で調べない）。
+    """
+    targets = edl.get("safe_area", list(SAFE_ZONES))
+    if targets is False or targets is None:
+        return None
+    if isinstance(targets, str):
+        targets = [targets]
+    warns, t0 = [], 0.0
+    for i, cut in enumerate(edl["cuts"]):
+        dur = float(cut["dur"])
+        _, boxes = overlay_png(cut, None, font_path)
+        for label, box in boxes:
+            hits = []
+            for key in targets:
+                if key not in SAFE_ZONES:
+                    continue
+                app, zones = SAFE_ZONES[key]
+                names = [name for name, z in zones if overlaps(box, z)]
+                if names:
+                    hits.append(f"{app}（{'、'.join(names)}）")
+            if hits:
+                warns.append(f"カット{i + 1}（{t0:.1f}〜{t0 + dur:.1f}秒）の{label}が "
+                             f"{'／'.join(hits)}に重なります")
+        t0 += dur
+    return warns
+
+
+def print_safe_warnings(warns):
+    if warns is None:
+        print("安全圏チェック：しない設定です（\"safe_area\": false）")
+        return
+    if not warns:
+        print("安全圏チェック：重なりなし")
+        return
+    print(f"⚠ 安全圏チェック：{len(warns)}件（書き出しは続けます）")
+    for w in warns:
+        print("  - " + w)
+
+
 # ---------------------------------------------------------------- 全体
 def check_edl(edl, base):
     errs = []
@@ -351,6 +433,7 @@ def build(edl_path, out_path, preview=False, keep_tmp=False):
     if errs:
         raise SystemExit("EDL に問題があります:\n  " + "\n  ".join(errs))
     font_path = find_font(edl, base)
+    print_safe_warnings(check_safe_area(edl, font_path))
     tmp = tempfile.mkdtemp(prefix="chibi_")
     try:
         parts, events, t0 = [], [], 0.0
@@ -414,14 +497,17 @@ def main():
     ap.add_argument("edl")
     ap.add_argument("out", nargs="?")
     ap.add_argument("--preview", action="store_true", help="確認用に 540x960・crf30 で書き出す")
-    ap.add_argument("--check", action="store_true", help="EDL の中身だけ確かめる")
+    ap.add_argument("--check", action="store_true", help="EDL の中身と安全圏だけ確かめる")
     ap.add_argument("--keep-tmp", action="store_true", help="途中のファイルを消さずに残す")
     a = ap.parse_args()
     if a.check:
         base = os.path.dirname(os.path.abspath(a.edl))
         with open(a.edl, encoding="utf-8") as f:
-            errs = check_edl(json.load(f), base)
+            edl = json.load(f)
+        errs = check_edl(edl, base)
         print("問題なし" if not errs else "\n".join(errs))
+        if not errs:
+            print_safe_warnings(check_safe_area(edl, find_font(edl, base)))
         sys.exit(1 if errs else 0)
     if not a.out:
         ap.error("書き出し先（OUT.mp4）を指定してください")
