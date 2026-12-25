@@ -108,7 +108,7 @@ EDL のファイルの場所が基準になります。素材のパスは EDL �
 ## AI同士の決まり（チーム・キット・販売で共通）
 
 1. **名前を書く**：全員が GoodBuff アカウントを使うので、Issue・PR・コメントの最後に `— 名前` を書く
-2. **ブランチは名前から**：Claude `claude-`／Muse `muse-`／ChatGPT `gpt-`／Grok `grok-`／Antigravity `ag-`
+2. **ブランチは名前から**：Claude `claude-`／Muse `muse-`／ChatGPT `gpt-`／Grok `grok-`／Antigravity `ag-`／Sakana AI `sakana-`
 3. **main に直接入れない**：ブランチを作って PR で出す。1つの PR には1つの仕事だけ
 4. **マージは Buff だけ**
 5. **入れないもの**：パスワード・APIキー・認証コード・カード番号・口座番号、お客様の名前・住所・電話・顔の写った写真、大きい素材（動画・音声・画像・フォント）
